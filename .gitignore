@@ -1,0 +1,11 @@
+# Ignore raw data files
+*.csv
+*.xlsx
+!data/sample_100_rows.csv
+
+# Power BI temporary files
+*.pbix.temp
+
+# Ignore local OS metadata
+.DS_Store
+Thumbs.db
