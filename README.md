@@ -1,22 +1,21 @@
 # 🚀 Serverless E-Commerce Analytics Pipeline
 
-An end-to-end serverless data engineering and analytics project built using AWS services to process, transform, and analyze e-commerce transaction data from the UCI Online Retail dataset.
+An end-to-end serverless data engineering and analytics project built on AWS to process, transform, and analyze e-commerce transaction data from the UCI Online Retail dataset — from raw S3 ingestion through PySpark transformation, Athena SQL analytics, and a Power BI dashboard.
 
 ---
 
 ## 📌 Project Overview
 
-This project demonstrates how raw transactional data can be transformed into actionable business insights using a modern cloud-based data pipeline.
-
 The pipeline:
 
-- Ingests raw retail transaction data
-- Cleans and transforms data using PySpark
-- Stores curated datasets in Amazon S3
-- Performs analytical queries using SQL
-- Visualizes business insights through an interactive Power BI dashboard
+- Ingests raw retail transaction data into Amazon S3
+- Cleans and transforms it with a PySpark job on AWS Glue
+- Writes curated, partitioned Parquet datasets back to S3
+- Queries the curated data with Amazon Athena (SQL against a Glue Data Catalog database, `ecommerce_db`)
+- Visualizes the results in an interactive Power BI dashboard
+- This is a batch pipeline — the Glue job runs on-demand/scheduled, not a real-time stream.
 
-Dataset Size: **541,909 Transactions**
+Dataset size: **541,909 transactions**
 
 ---
 
@@ -32,10 +31,10 @@ Amazon S3 (Raw Zone)
 AWS Glue ETL Job (PySpark)
       │
       ▼
-Amazon S3 (Curated Zone)
+Amazon S3 (Curated Zone — partitioned Parquet)
       │
       ▼
-SQL Analytics
+Amazon Athena (SQL over Glue Data Catalog)
       │
       ▼
 Power BI Dashboard
@@ -47,11 +46,10 @@ Power BI Dashboard
 
 | Service | Purpose |
 |----------|----------|
-| Amazon S3 | Data Storage |
-| AWS Glue | Serverless ETL Processing |
-| PySpark | Data Cleaning & Transformation |
-| SQL | Business Analytics |
-| Power BI | Dashboard & Visualization |
+| Amazon S3 | Raw + curated data storage |
+| AWS Glue | Serverless ETL processing (PySpark) & Data Catalog |
+| Amazon Athena | Serverless SQL analytics over curated Parquet |
+| Power BI | Dashboard & visualization |
 
 ---
 
@@ -61,11 +59,11 @@ Power BI Dashboard
 Serverless E-Commerce Analytics Pipeline/
 │
 ├── dashboard/
-│   ├── Serverless E-Commerce Analytics Dashboard.pbix
-│   └── Dashboard PDF
+│   ├── Serverless E-Commerce Analytics Dashboard mg.pbix
+│   └── Serverless E-Commerce Analytics Dashboard mg.pdf
 │
 ├── data/
-│   ├── Online Retail.csv
+│   ├── Online Retail.csv        (gitignored — not tracked in repo)
 │   └── sample_100_rows.csv
 │
 ├── etl/
@@ -84,161 +82,100 @@ Serverless E-Commerce Analytics Pipeline/
 
 ---
 
-## ⚙️ ETL Pipeline
+## ⚙️ ETL Pipeline (`etl/glue_etl_job.py`)
 
-### Data Extraction
+Runs as an AWS Glue job (PySpark). Reads the raw CSV from `s3://serverless-ecommerce-raw-data-2024/raw/` and writes curated Parquet to `s3://serverless-ecommerce-curated-data-2024/curated/`.
 
-- Raw retail dataset uploaded to Amazon S3
-- AWS Glue reads source data directly from S3
+**Cleaning**
+- Drops rows with null `CustomerID`
+- Removes cancelled orders (`InvoiceNo` starting with "C")
+- Removes non-positive `Quantity` / `UnitPrice`
+- Casts `CustomerID` to integer, parses `InvoiceDate`
 
-### Data Transformation
+**Feature engineering**
+- Computes `Revenue` = `Quantity × UnitPrice`
+- Extracts `Year`, `Month`, `Day`, `Hour`, `DayOfWeek`
 
-Implemented using PySpark:
-
-- Removed null values
-- Removed cancelled transactions
-- Removed negative quantities
-- Converted data types
-- Generated revenue metrics
-- Applied business rules and filters
-
-### Data Loading
-
-- Processed data written back to Amazon S3
-- Optimized for analytical querying
+**Output tables written to the curated zone**
+- `transactions/` — cleaned, feature-enriched line items, partitioned by `Year`/`Month`
+- `rfm/` — per-customer Recency, Frequency, Monetary scores (quintile-based R/F/M scores) and a `Segment` label (Champions, Loyal Customers, Potential Loyalists, At Risk, Lost)
+- `products/` — per-product revenue, quantity sold, transaction count, avg price, unique customers, countries reached
+- `monthly/` — monthly revenue, order count, unique customers, avg order value
+- `geography/` — per-country revenue, unique customers, order count
 
 ---
 
-## 📊 SQL Analytics
+## 📊 SQL Analytics (`sql/`)
 
-The project includes analytical SQL queries for:
+Queries run in Amazon Athena against the Glue Data Catalog database `ecommerce_db`, over the curated tables written by the ETL job (`curated_transactions`, `curated_monthly`).
 
-### Revenue Trend Analysis
-
-Tracks monthly and yearly sales performance.
-
-### Country Revenue Analysis
-
-Identifies top revenue-generating countries.
-
-### Top Products Analysis
-
-Determines best-selling products based on revenue.
-
-### Customer Revenue Analysis
-
-Finds highest-value customers.
-
-### RFM Segmentation
-
-Segments customers based on:
-
-- Recency
-- Frequency
-- Monetary Value
-
-Used for customer behavior analysis and marketing strategies.
+| File | What it computes |
+|------|------|
+| `revenuetrend.sql` | Monthly revenue & transaction totals from `curated_monthly` |
+| `Country_Revenue.sql` | Revenue and unique customers by country |
+| `Top_20_Products.sql` | Top 20 products by revenue and units sold |
+| `top10CustomersbyRevenue.sql` | Top 10 customers by revenue and order count |
+| `RFMSegmentation.sql` | Recency/frequency/monetary rollup per customer |
 
 ---
 
-## 📈 Dashboard Features
+## 📈 Dashboard (`dashboard/`)
 
-Interactive Power BI dashboard containing:
+Power BI dashboard (`.pbix`) built on the Athena query outputs above, with an exported `.pdf` snapshot included.
 
-### Executive KPIs
+<img width="1423" height="801" alt="Screenshot 2026-07-29 at 10 37 52 PM" src="https://github.com/user-attachments/assets/19c097db-9c27-41e6-bce6-23d6b600ceaf" />
 
-- Total Revenue
-- Total Orders
-- Total Customers
-- Average Order Value
 
-### Revenue Analysis
+**KPIs**: sum & max revenue, customer count, country count
 
-- Monthly Revenue Trend
-- Revenue by Country
-
-### Product Insights
-
-- Top 20 Products
-- Product Performance
-
-### Customer Analytics
-
-- Top Customers
-- RFM Segmentation
-
----
-
-## 🔍 Key Business Insights
-
-- Revenue shows strong seasonal trends.
-- A small percentage of customers contribute a significant share of revenue.
-- Certain products consistently drive the majority of sales.
-- Customer segmentation helps identify loyal and high-value customers.
+**Visuals**:
+- Monthly Revenue Trend (2010–2011) — dual-axis revenue + transaction count
+- Top 20 Products by Revenue — treemap
+- Top 10 Customers by Revenue — bar chart
+- RFM Customer Segmentation — scatter plot (avg. monetary vs. frequency, sized/colored by customer)
+- Revenue by Country — filled map
 
 ---
 
 ## 🛠️ How to Run
 
-### Step 1
+1. Upload `Online Retail.csv` to the raw S3 bucket.
+2. Configure and run the AWS Glue job using `etl/glue_etl_job.py`.
+3. Confirm curated Parquet output lands in the curated S3 bucket, partitioned by year/month.
+4. Create/refresh the Glue Data Catalog database `ecommerce_db` (via crawler or manual DDL) so Athena can query the curated tables.
+5. Run the queries in `sql/` via Amazon Athena.
+6. Open `dashboard/Serverless E-Commerce Analytics Dashboard mg.pbix` in Power BI and refresh against your query results.
 
-Upload dataset to Amazon S3.
+---
 
-### Step 2
+## 🔍 Key Business Insights
 
-Configure AWS Glue ETL Job.
-
-### Step 3
-
-Run the PySpark ETL script:
-
-```python
-glue_etl_job.py
-```
-
-### Step 4
-
-Store transformed data in Amazon S3.
-
-### Step 5
-
-Execute SQL analytical queries.
-
-### Step 6
-
-Open the Power BI dashboard file:
-
-```text
-dashboard/Serverless E-Commerce Analytics Dashboard.pbix
-```
+- Revenue shows strong seasonal trends, peaking in November.
+- A small share of customers contributes a disproportionate share of revenue.
+- A handful of products consistently drive the majority of sales.
+- RFM segmentation separates high-value/loyal customers from at-risk and lapsed ones.
 
 ---
 
 ## 🎯 Skills Demonstrated
 
-- Data Engineering
-- ETL Pipeline Development
-- AWS Cloud Services
+- Data Engineering & ETL Pipeline Development
+- AWS Cloud Services (S3, Glue, Athena)
 - PySpark
 - SQL Analytics
-- Data Warehousing Concepts
-- Business Intelligence
 - Power BI Dashboarding
 
 ---
 
 ## 👨‍💻 Author
 
-**Mudit Gola**
-
-B.Tech Information Technology
+**Mudit Gola** — B.Tech Information Technology, DTU
 
 ---
 
 ## ⭐ Future Improvements
 
-- AWS Athena Integration
-- AWS Glue Crawlers
-- Automated Workflow Scheduling
-- Real-Time Streaming Analytics
-- Data Quality Monitoring
+- AWS Glue Crawlers for automatic schema/partition discovery
+- Automated workflow scheduling (e.g., Step Functions / EventBridge)
+- Real-time streaming analytics (Kinesis)
+- Data quality monitoring (Glue Data Quality / Deequ)
